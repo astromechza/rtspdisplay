@@ -1,7 +1,7 @@
 :root {
   --color-connecting: #aaa;
   --color-streaming: #4caf50;
-  --color-reconnecting: #ff9800;
+  --color-waiting: #ff9800;
   --color-error: #f44336;
 }
 
@@ -31,36 +31,52 @@ body {
 }
 
 #frame {
-  /* Fills as much of the window as possible while preserving aspect ratio.
-     Black letterbox/pillarbox bars fill the remaining space — no cropping. */
-  max-width: 100%;
-  max-height: 100%;
-  width: auto;
-  height: auto;
+  /* Scale to fill the entire container while preserving aspect ratio.
+     object-fit: contain letterboxes/pillarboxes with the body's black background. */
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   display: block;
 }
 
 #overlay {
   position: absolute;
-  top: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 6px 16px;
+  top: 12px;
+  right: 12px;
+  padding: 8px 12px;
   border-radius: 4px;
   background: rgba(0, 0, 0, 0.65);
   font-family: monospace;
   font-size: 13px;
   white-space: nowrap;
-  transition: opacity 0.5s ease;
+  text-align: right;
 }
 
-#overlay.hidden {
-  opacity: 0;
-  pointer-events: none;
+#status-text {
+  font-weight: bold;
 }
 
-#status-text.connecting   { color: var(--color-connecting); }
-#status-text.streaming    { color: var(--color-streaming); }
-#status-text.reconnecting { color: var(--color-reconnecting); }
-#status-text.error        { color: var(--color-error); }
+#status-detail {
+  color: #ccc;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+#status-detail:empty {
+  display: none;
+}
+
+#status-stats {
+  color: #999;
+  font-size: 11px;
+  margin-top: 2px;
+}
+
+#status-stats:empty {
+  display: none;
+}
+
+#overlay.connecting #status-text { color: var(--color-connecting); }
+#overlay.streaming #status-text  { color: var(--color-streaming); }
+#overlay.waiting #status-text    { color: var(--color-waiting); }
+#overlay.error #status-text      { color: var(--color-error); }

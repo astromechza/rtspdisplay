@@ -14,7 +14,7 @@ use anyhow::{anyhow, Result};
 use openh264_sys2::{
     ISVCDecoder, ISVCDecoderVtbl, SBufferInfo, SDecodingParam, SVideoProperty,
     source::APILoader, DECODER_OPTION_ERROR_CON_IDC,
-    DECODER_OPTION_TRACE_LEVEL, ERROR_CON_FRAME_COPY,
+    DECODER_OPTION_TRACE_LEVEL, ERROR_CON_FRAME_COPY, WELS_LOG_QUIET,
 };
 
 /// H.264 decoder with error concealment enabled.
@@ -64,9 +64,9 @@ impl Decoder {
                 );
             }
 
-            // Suppress console logging.
+            // Suppress OpenH264's native console logging.
             if let Some(set_option) = vtbl.SetOption {
-                let mut level: c_int = 1 << 4; // WELS_LOG_QUIET
+                let mut level: c_int = WELS_LOG_QUIET as c_int;
                 set_option(
                     ptr,
                     DECODER_OPTION_TRACE_LEVEL,
@@ -157,31 +157,30 @@ impl DecodedFrame<'_> {
         self.height
     }
 
-    /// Convert YUV 4:2:0 to packed RGB8 (BT.601 conversion).
-    pub fn write_rgb8(&self, out: &mut [u8]) {
+    /// Pack the Y, U, V planes into a single contiguous buffer with no padding,
+    /// suitable for `turbojpeg::compress_yuv`.  Layout: Y rows (width each),
+    /// then U rows (width/2 each), then V rows (width/2 each).
+    pub fn pack_yuv420(&self) -> Vec<u8> {
         let w = self.width;
         let h = self.height;
-        assert!(out.len() >= w * h * 3);
+        let uv_w = w / 2;
+        let uv_h = h / 2;
+        let total = w * h + uv_w * uv_h * 2;
+        let mut buf = Vec::with_capacity(total);
+
+        // Y plane — copy row by row, stripping stride padding
         for row in 0..h {
-            for col in 0..w {
-                let y_val = self.y[row * self.y_stride + col] as i32;
-                let u_val = self.u[(row / 2) * self.uv_stride + (col / 2)] as i32 - 128;
-                let v_val = self.v[(row / 2) * self.uv_stride + (col / 2)] as i32 - 128;
-
-                let r = y_val + ((91881 * v_val) >> 16);
-                let g = y_val - ((22554 * u_val + 46802 * v_val) >> 16);
-                let b = y_val + ((116130 * u_val) >> 16);
-
-                let idx = (row * w + col) * 3;
-                out[idx] = r.clamp(0, 255) as u8;
-                out[idx + 1] = g.clamp(0, 255) as u8;
-                out[idx + 2] = b.clamp(0, 255) as u8;
-            }
+            buf.extend_from_slice(&self.y[row * self.y_stride..row * self.y_stride + w]);
         }
-    }
+        // U plane
+        for row in 0..uv_h {
+            buf.extend_from_slice(&self.u[row * self.uv_stride..row * self.uv_stride + uv_w]);
+        }
+        // V plane
+        for row in 0..uv_h {
+            buf.extend_from_slice(&self.v[row * self.uv_stride..row * self.uv_stride + uv_w]);
+        }
 
-    /// Size in bytes needed for the RGB8 output buffer.
-    pub fn rgb8_len(&self) -> usize {
-        self.width * self.height * 3
+        buf
     }
 }

@@ -14,10 +14,10 @@ use url::Url;
 use crate::state::StreamStatus;
 
 const WATCHDOG_SECS: u64 = 60;
-// Minimum interval between emitted frames (~15 fps). Keeps CPU load manageable on Pi.
-const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
-pub async fn run_stream_loop<R: Runtime>(handle: AppHandle<R>, url: String, insecure: bool) {
+pub async fn run_stream_loop<R: Runtime>(handle: AppHandle<R>, url: String, insecure: bool, max_fps: f64) {
+    let min_frame_interval = Duration::from_secs_f64(1.0 / max_fps);
+    tracing::info!("Display rate cap: {:.1} fps (interval {:.1}ms)", max_fps, min_frame_interval.as_secs_f64() * 1000.0);
     if insecure {
         // retina does not currently expose a TLS config knob on SessionOptions.
         // For rtsps:// with self-signed certs, add the cert to the system trust store,
@@ -48,20 +48,19 @@ pub async fn run_stream_loop<R: Runtime>(handle: AppHandle<R>, url: String, inse
         if attempt > 0 {
             // Exponential backoff: 1s, 2s, 4s, 8s, … capped at 60s
             let delay_secs = (1u64 << (attempt - 1).min(6)).min(60);
-            emit_status(&handle, StreamStatus::Reconnecting { attempt, delay_secs });
-            tracing::info!("Reconnecting in {}s (attempt {})", delay_secs, attempt);
+            emit_status(&handle, StreamStatus::Waiting { attempt, delay_secs });
+            tracing::info!("Waiting {}s before reconnect (attempt {})", delay_secs, attempt);
             tokio::time::sleep(Duration::from_secs(delay_secs)).await;
         }
 
-        // Show "Connecting" on first connect and after real errors/backoff.
-        // Suppress it on clean fast reconnects (burst-mode cameras) so the last
-        // decoded frame stays on screen without an overlay flash.
+        // Show connection attempt — always includes the attempt number so the
+        // user can see progress during retries (attempt 0 = first connect).
         if !ever_streamed || attempt > 0 {
-            emit_status(&handle, StreamStatus::Connecting);
+            emit_status(&handle, StreamStatus::Connecting { attempt });
         }
         tracing::info!("Connecting to {} (attempt {})", url, attempt + 1);
 
-        match run_single_session(&handle, &url, &group).await {
+        match run_single_session(&handle, &url, &group, min_frame_interval).await {
             Ok(true) => {
                 // Server sent a clean TEARDOWN (normal for Ubiquiti Protect "burst mode").
                 // The last decoded frame is still displayed; reconnect immediately to fetch
@@ -90,6 +89,7 @@ async fn run_single_session<R: Runtime>(
     handle: &AppHandle<R>,
     url: &str,
     group: &Arc<SessionGroup>,
+    min_frame_interval: Duration,
 ) -> Result<bool> {
     let parsed = Url::parse(url)?;
 
@@ -169,7 +169,7 @@ async fn run_single_session<R: Runtime>(
 
     // Allow first frame immediately
     let mut last_emitted = Instant::now()
-        .checked_sub(MIN_FRAME_INTERVAL)
+        .checked_sub(min_frame_interval)
         .unwrap_or_else(Instant::now);
     let mut items_received: u64 = 0;
 
@@ -228,7 +228,7 @@ async fn run_single_session<R: Runtime>(
 
                 // Always decode every frame to keep the H.264 reference chain intact.
                 // Only encode+emit at the display rate cap (~15 fps).
-                let should_display = last_emitted.elapsed() >= MIN_FRAME_INTERVAL;
+                let should_display = last_emitted.elapsed() >= min_frame_interval;
                 match process_frame(handle, &mut decoder, data, should_display) {
                     Ok(emitted) => {
                         if emitted {
@@ -264,6 +264,8 @@ fn process_frame<R: Runtime>(
     should_display: bool,
 ) -> Result<bool> {
     let dec = decoder.as_mut().expect("decoder is Some when process_frame is called");
+
+    let t0 = Instant::now();
     let frame = match dec.decode(data)? {
         Some(f) => {
             if f.state != 0 {
@@ -273,33 +275,43 @@ fn process_frame<R: Runtime>(
         }
         None => return Ok(false),
     };
+    let decode_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     if !should_display {
+        tracing::debug!("decode={:.1}ms (skipped display)", decode_ms);
         return Ok(false);
     }
 
     let width = frame.width();
     let height = frame.height();
-    let mut rgb = vec![0u8; frame.rgb8_len()];
-    frame.write_rgb8(&mut rgb);
 
-    let jpeg_bytes = encode_jpeg(&rgb, width, height, 60)?;
-    tracing::info!("Decoded frame {}x{}, JPEG {} bytes — emitting to frontend", width, height, jpeg_bytes.len());
+    let t1 = Instant::now();
+    let yuv_buf = frame.pack_yuv420();
+    let pack_ms = t1.elapsed().as_secs_f64() * 1000.0;
 
+    let t2 = Instant::now();
+    let yuv_image = turbojpeg::YuvImage {
+        pixels: yuv_buf.as_slice(),
+        width,
+        height,
+        align: 1,
+        subsamp: turbojpeg::Subsamp::Sub2x2, // YUV 4:2:0
+    };
+    let jpeg_bytes = turbojpeg::compress_yuv(yuv_image, 60)?;
+    let jpeg_ms = t2.elapsed().as_secs_f64() * 1000.0;
+
+    let t3 = Instant::now();
     let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
     handle.emit("frame", b64)?;
+    let emit_ms = t3.elapsed().as_secs_f64() * 1000.0;
+
+    tracing::info!(
+        "{}x{} decode={:.1}ms pack={:.1}ms jpeg={:.1}ms({} bytes) emit={:.1}ms total={:.1}ms",
+        width, height, decode_ms, pack_ms, jpeg_ms, jpeg_bytes.len(), emit_ms,
+        t0.elapsed().as_secs_f64() * 1000.0,
+    );
 
     Ok(true)
-}
-
-fn encode_jpeg(rgb: &[u8], width: usize, height: usize, quality: u8) -> Result<Vec<u8>> {
-    use image::codecs::jpeg::JpegEncoder;
-    use image::ExtendedColorType;
-
-    let mut out = Vec::new();
-    let mut enc = JpegEncoder::new_with_quality(&mut out, quality);
-    enc.encode(rgb, width as u32, height as u32, ExtendedColorType::Rgb8)?;
-    Ok(out)
 }
 
 fn emit_status<R: Runtime>(handle: &AppHandle<R>, status: StreamStatus) {

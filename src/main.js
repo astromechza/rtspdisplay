@@ -5,47 +5,102 @@ const { listen } = window.__TAURI__.event;
 const frameImg = document.getElementById('frame');
 const overlay = document.getElementById('overlay');
 const statusText = document.getElementById('status-text');
+const statusDetail = document.getElementById('status-detail');
+const statusStats = document.getElementById('status-stats');
 
-let hideTimer = null;
+let connectedAt = null;
+let frameCount = 0;
+let uptimeInterval = null;
 
 function showStatus(cls, text) {
-  if (hideTimer !== null) {
-    clearTimeout(hideTimer);
-    hideTimer = null;
-  }
-  overlay.classList.remove('hidden');
-  statusText.className = cls;
+  overlay.classList.remove('connecting', 'streaming', 'waiting', 'error');
+  overlay.classList.add(cls);
   statusText.textContent = text;
 }
 
-function scheduleOverlayHide() {
-  if (hideTimer !== null) clearTimeout(hideTimer);
-  hideTimer = setTimeout(() => {
-    overlay.classList.add('hidden');
-    hideTimer = null;
-  }, 2000);
+function formatUptime(ms) {
+  const totalSecs = Math.floor(ms / 1000);
+  const h = Math.floor(totalSecs / 3600);
+  const m = Math.floor((totalSecs % 3600) / 60);
+  const s = totalSecs % 60;
+  if (h > 0) return `${h}h ${m}m ${s}s`;
+  if (m > 0) return `${m}m ${s}s`;
+  return `${s}s`;
+}
+
+function updateDetail() {
+  const parts = [];
+  if (connectedAt) {
+    parts.push(formatUptime(Date.now() - connectedAt));
+  }
+  parts.push(`${frameCount} frames`);
+  statusDetail.textContent = parts.join(' \u2022 ');
+}
+
+function startUptimeTimer() {
+  stopUptimeTimer();
+  updateDetail();
+  uptimeInterval = setInterval(updateDetail, 1000);
+}
+
+function stopUptimeTimer() {
+  if (uptimeInterval !== null) {
+    clearInterval(uptimeInterval);
+    uptimeInterval = null;
+  }
 }
 
 listen('status', (event) => {
   const s = event.payload;
   switch (s.type) {
-    case 'Connecting':
-      showStatus('connecting', 'Connecting\u2026');
+    case 'Connecting': {
+      const a = s.data.attempt;
+      const label = a === 0 ? 'Connecting\u2026' : `Connecting (attempt ${a})\u2026`;
+      showStatus('connecting', label);
+      if (a === 0) statusDetail.textContent = '';
       break;
+    }
     case 'Streaming':
+      connectedAt = Date.now();
+      frameCount = 0;
       showStatus('streaming', 'Connected');
-      scheduleOverlayHide();
+      startUptimeTimer();
       break;
-    case 'Reconnecting':
-      showStatus('reconnecting',
-        `Reconnecting (attempt ${s.data.attempt}, retry in ${s.data.delay_secs}s)\u2026`);
+    case 'Waiting':
+      stopUptimeTimer();
+      showStatus('waiting',
+        `Retrying in ${s.data.delay_secs}s (attempt ${s.data.attempt})\u2026`);
+      updateDetail();
       break;
     case 'Error':
+      stopUptimeTimer();
       showStatus('error', `Error: ${s.data.message}`);
+      updateDetail();
       break;
   }
 });
 
+function formatBytes(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+listen('stats', (event) => {
+  const s = event.payload;
+  const cpu = s.cpu_percent.toFixed(1);
+  const mem = formatBytes(s.rss_bytes);
+  statusStats.textContent = `CPU ${cpu}% \u2022 RSS ${mem}`;
+});
+
 listen('frame', (event) => {
   frameImg.src = 'data:image/jpeg;base64,' + event.payload;
+  frameCount++;
+  // Ensure connected state is shown even if the Streaming event was missed
+  if (!connectedAt) {
+    connectedAt = Date.now();
+    showStatus('streaming', 'Connected');
+    startUptimeTimer();
+  }
+  updateDetail();
 });

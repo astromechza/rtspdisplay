@@ -1,0 +1,12 @@
+# Build artifacts
+src-tauri/target/
+src-tauri/gen/
+
+# Logs
+*.log
+
+# OS files
+.DS_Store
+
+# Claude project context
+.claude/

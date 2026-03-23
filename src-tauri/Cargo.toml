@@ -1,0 +1,39 @@
+[package]
+name = "rtspdisplay"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "rtspdisplay"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri    = { version = "2", features = ["wry"] }
+serde    = { version = "1", features = ["derive"] }
+
+# RTSP streaming — retina handles rtsp:// and rtsps:// natively via tokio-rustls
+retina   = "0.4"
+
+# H.264 decoding — openh264-sys2 provides raw C bindings; "source" bundles the C source
+openh264-sys2 = { version = "0.9", features = ["source"] }
+
+# JPEG encoding — pure Rust, no native deps needed
+image    = { version = "0.25", default-features = false, features = ["jpeg"] }
+
+# Base64 for frame payload over IPC
+base64   = "0.22"
+
+# Async
+tokio    = { version = "1", features = ["time", "rt"] }
+futures  = { version = "0.3", default-features = false, features = ["std"] }
+
+# URL parsing (also a retina dependency)
+url      = "2"
+
+# Logging
+tracing            = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+anyhow             = "1"

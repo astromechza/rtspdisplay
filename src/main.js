@@ -93,8 +93,23 @@ listen('stats', (event) => {
   statusStats.textContent = `CPU ${cpu}% \u2022 RSS ${mem}`;
 });
 
+// Track the previous blob URL so we can revoke it and free memory.
+let prevBlobUrl = null;
+
 listen('frame', (event) => {
-  frameImg.src = 'data:image/jpeg;base64,' + event.payload;
+  // Decode base64 → binary → Blob → object URL.
+  // This avoids WebKit re-parsing a huge data URI string on every frame and
+  // prevents memory buildup from stale data URIs.
+  const raw = atob(event.payload);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+  const blob = new Blob([bytes], { type: 'image/jpeg' });
+  const url = URL.createObjectURL(blob);
+
+  if (prevBlobUrl) URL.revokeObjectURL(prevBlobUrl);
+  prevBlobUrl = url;
+  frameImg.src = url;
+
   frameCount++;
   // Ensure connected state is shown even if the Streaming event was missed
   if (!connectedAt) {

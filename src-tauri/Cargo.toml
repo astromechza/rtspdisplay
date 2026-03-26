@@ -44,7 +44,3 @@ clap     = { version = "4", features = ["derive"] }
 tracing            = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow             = "1"
-
-# Optimise hot-path dependencies even in dev builds.
-[profile.dev.package.openh264-sys2]
-opt-level = 3

@@ -1,0 +1,80 @@
+name: release
+
+# Builds an arm64 Debian package for Raspberry Pi OS (trixie).
+# - Tag push (v*): publishes rtspdisplay_<version>_arm64.deb + SHA256SUMS to a GitHub release.
+# - Pull request / manual dispatch: builds only and uploads the same files as a workflow artifact.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deb-arm64:
+    runs-on: ubuntu-24.04-arm
+    # Build inside trixie so the linked webkit2gtk/GTK/glibc versions match Raspberry Pi OS trixie.
+    container: debian:trixie
+    steps:
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates cmake curl git pkg-config \
+            libwebkit2gtk-4.1-dev libssl-dev nodejs npm
+
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --default-toolchain stable
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Determine version
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n1)
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "${GITHUB_REF_NAME#v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match src-tauri/Cargo.toml version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build .deb
+        run: npx --yes @tauri-apps/cli@2 build --bundles deb
+
+      - name: Collect release assets
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -- target/release/bundle/deb/*.deb
+          if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+            echo "::error::expected exactly one .deb, found: $*"
+            exit 1
+          fi
+          mkdir -p dist
+          deb="rtspdisplay_${VERSION}_arm64.deb"
+          cp "$1" "dist/$deb"
+          (cd dist && sha256sum "$deb" > SHA256SUMS)
+          dpkg-deb --info "dist/$deb"
+          dpkg-deb --contents "dist/$deb"
+          cat dist/SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rtspdisplay-deb-arm64
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/rtspdisplay_${{ steps.version.outputs.version }}_arm64.deb
+            dist/SHA256SUMS

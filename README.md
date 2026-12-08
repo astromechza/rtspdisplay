@@ -86,6 +86,18 @@ cargo build --release
 
 The binary is self-contained — no separate frontend build step is needed since Tauri embeds the static files from `src/`.
 
+### Releases (arm64 Debian package)
+
+`.github/workflows/release.yml` builds `rtspdisplay_<version>_arm64.deb` on a GitHub arm64 runner inside a `debian:trixie` container (matching Raspberry Pi OS trixie libraries), using Tauri's deb bundler. The package installs `/usr/bin/rtspdisplay` and depends on the webkit2gtk-4.1/GTK3 runtime.
+
+To release, bump `version` in `src-tauri/Cargo.toml` (the single source of the version), then push a matching tag:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The tag must match the crate version or the workflow fails. The release gets `rtspdisplay_<version>_arm64.deb` and `SHA256SUMS`. Pull requests and manual dispatches build the same files and upload them as a workflow artifact without publishing.
+
 ## Design decisions
 
 - **TCP transport**: UDP is retina's default, but TCP interleaved is used for NAT/firewall compatibility and because Ubiquiti Protect cameras require it for continuous streaming.

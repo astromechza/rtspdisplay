@@ -1,0 +1,57 @@
+# Custom cross-compilation image for aarch64 (Raspberry Pi 64-bit).
+#
+# The default cross-rs base image is Ubuntu 20.04 which only has
+# webkit2gtk-4.0. Tauri v2 requires webkit2gtk-4.1, available in 22.04+.
+# This Dockerfile builds an Ubuntu 22.04 cross-compilation environment
+# with the ARM64 toolchain and all Tauri dependencies.
+
+FROM ubuntu:22.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# Host toolchain (x86_64) for cross-compilation
+RUN apt-get update && apt-get install --assume-yes --no-install-recommends \
+    build-essential \
+    ca-certificates \
+    cmake \
+    curl \
+    g++-aarch64-linux-gnu \
+    gcc-aarch64-linux-gnu \
+    git \
+    libc6-dev-arm64-cross \
+    pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+
+# Add arm64 architecture for multiarch library installation
+RUN dpkg --add-architecture arm64
+
+# Pin ALL existing sources to amd64-only, then add arm64 via ports.ubuntu.com.
+# Without this, apt tries to fetch arm64 from archive/security.ubuntu.com which
+# only carry amd64/i386 and return 404.
+RUN sed -i 's|^deb http|deb [arch=amd64] http|g' /etc/apt/sources.list && \
+    echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy main restricted universe multiverse" >> /etc/apt/sources.list && \
+    echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy-updates main restricted universe multiverse" >> /etc/apt/sources.list && \
+    echo "deb [arch=arm64] http://ports.ubuntu.com/ubuntu-ports/ jammy-security main restricted universe multiverse" >> /etc/apt/sources.list
+
+# Install Tauri v2 Linux dependencies (arm64)
+RUN apt-get update && apt-get install --assume-yes --no-install-recommends \
+    libwebkit2gtk-4.1-dev:arm64 \
+    libssl-dev:arm64 \
+    libgtk-3-dev:arm64 \
+    libayatana-appindicator3-dev:arm64 \
+    librsvg2-dev:arm64 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Rust via rustup
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+    sh -s -- -y --default-toolchain stable --profile minimal
+ENV PATH="/root/.cargo/bin:${PATH}"
+RUN rustup target add aarch64-unknown-linux-gnu
+
+# Configure cross-compilation environment
+ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
+ENV CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc
+ENV CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
+ENV PKG_CONFIG_PATH_aarch64_unknown_linux_gnu=/usr/lib/aarch64-linux-gnu/pkgconfig
+ENV PKG_CONFIG_ALLOW_CROSS=1
+ENV PKG_CONFIG_SYSROOT_DIR=/

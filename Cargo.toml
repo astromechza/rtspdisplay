@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri"]
+
+# Optimise hot-path dependencies even in dev builds.
+[profile.dev.package.openh264-sys2]
+opt-level = 3

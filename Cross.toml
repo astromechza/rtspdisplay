@@ -1,0 +1,5 @@
+[target.armv7-unknown-linux-gnueabihf]
+image = "rtspdisplay-cross-armv7:latest"
+
+[target.aarch64-unknown-linux-gnu]
+image = "rtspdisplay-cross-aarch64:latest"

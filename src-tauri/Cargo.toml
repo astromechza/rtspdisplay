@@ -20,13 +20,6 @@ retina   = "0.4"
 # H.264 decoding — openh264-sys2 provides raw C bindings; "source" bundles the C source
 openh264-sys2 = { version = "0.9", features = ["source"] }
 
-# JPEG encoding — wraps libjpeg-turbo (compiled from vendored source); accepts
-# YUV420 input directly so we skip the YUV→RGB→YCbCr round-trip.
-turbojpeg = "1"
-
-# Base64 for frame payload over IPC
-base64   = "0.22"
-
 # Async
 tokio    = { version = "1", features = ["time", "rt"] }
 futures  = { version = "0.3", default-features = false, features = ["std"] }

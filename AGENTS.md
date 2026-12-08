@@ -45,13 +45,13 @@ Set `RUST_LOG=debug` or `RUST_LOG=rtspdisplay=debug` for diagnostic output.
 
 1. `stream::run_stream_loop` — outer reconnection loop with exponential backoff
 2. `stream::run_single_session` — establishes RTSP session, iterates demuxed frames
-3. `stream::process_frame` — decodes H.264, converts YUV→RGB, encodes JPEG, emits via IPC
+3. `stream::process_frame` — decodes H.264, packs I420 into the `frame::LatestFrame` slot, emits `frame-ready`
 4. `decoder::Decoder` — thin wrapper over OpenH264 C API with error concealment
 
 ### Frontend
 
-Pure vanilla JS — no framework, no bundler. Listens for two Tauri IPC events:
-- `"frame"` → base64 JPEG → `<img>` src
+Pure vanilla JS — no framework, no bundler. Listens for Tauri IPC events:
+- `"frame-ready"` → `fetch("frame://localhost/latest")` → raw I420 → `yuv.js` draws it on a `<canvas>` (WebGL, 2D fallback)
 - `"status"` → connection state → colour-coded overlay
 
 ### Key design constraints
@@ -76,10 +76,11 @@ Pure vanilla JS — no framework, no bundler. Listens for two Tauri IPC events:
 2. Emit from the backend with `handle.emit("event_name", &payload)`
 3. Listen in `src/main.js` with `listen("event_name", callback)`
 
-### Changing JPEG quality or frame rate
+### Changing frame rate or colour conversion
 
-- JPEG quality: `encode_jpeg(...)` call in `stream.rs`, currently quality 60
-- Frame rate cap: `MIN_FRAME_INTERVAL` constant in `stream.rs`, currently 66ms (~15 fps)
+- Frame rate cap: `--fps` CLI flag (default 15)
+- YUV→RGB: full-range BT.601 coefficients in `src/yuv.js` (WebGL fragment shader and the 2D fallback)
+- Frame wire format: `src-tauri/src/frame.rs` and `parseFrame` in `src/yuv.js` must agree
 
 ### Updating OpenH264
 

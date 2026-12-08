@@ -2,6 +2,17 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Frames now reach the webview as raw I420 bytes over a `frame://` URI scheme and are drawn on a `<canvas>` by a WebGL YUV→RGB shader (canvas 2D fallback), replacing JPEG encode → base64 → `frame` event → `<img>`. Cuts per-frame CPU in both the app and WebKit. Only the newest undelivered frame is kept, so a busy webview drops frames instead of queueing them.
+- Stats overlay shows the active renderer.
+
+### Removed
+
+- `turbojpeg` and `base64` dependencies.
+
 ## [0.1.0] - 2026-03-23
 
 ### Added

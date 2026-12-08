@@ -1,8 +1,9 @@
 // In Tauri v2, the JS API is available via the injected window.__TAURI__ global.
 // No npm install or bundler needed for static HTML frontends.
 const { listen } = window.__TAURI__.event;
+const { convertFileSrc } = window.__TAURI__.core;
 
-const frameImg = document.getElementById('frame');
+const renderer = createYuvRenderer(document.getElementById('frame'));
 const overlay = document.getElementById('overlay');
 const statusText = document.getElementById('status-text');
 const statusDetail = document.getElementById('status-detail');
@@ -90,26 +91,17 @@ listen('stats', (event) => {
   const s = event.payload;
   const cpu = s.cpu_percent.toFixed(1);
   const mem = formatBytes(s.rss_bytes);
-  statusStats.textContent = `CPU ${cpu}% \u2022 RSS ${mem}`;
+  statusStats.textContent = `CPU ${cpu}% \u2022 RSS ${mem} \u2022 ${renderer.name}`;
 });
 
-// Track the previous blob URL so we can revoke it and free memory.
-let prevBlobUrl = null;
+// frame:// serves the newest undelivered frame (204 if none). The backend emits
+// 'frame-ready' after storing one; we fetch only when idle and loop while more
+// arrived during a fetch/draw, so stale frames are dropped rather than queued.
+const frameUrl = convertFileSrc('latest', 'frame');
+let fetching = false;
+let pending = false;
 
-listen('frame', (event) => {
-  // Decode base64 → binary → Blob → object URL.
-  // This avoids WebKit re-parsing a huge data URI string on every frame and
-  // prevents memory buildup from stale data URIs.
-  const raw = atob(event.payload);
-  const bytes = new Uint8Array(raw.length);
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-  const blob = new Blob([bytes], { type: 'image/jpeg' });
-  const url = URL.createObjectURL(blob);
-
-  if (prevBlobUrl) URL.revokeObjectURL(prevBlobUrl);
-  prevBlobUrl = url;
-  frameImg.src = url;
-
+function onFrameDrawn() {
   frameCount++;
   // Ensure connected state is shown even if the Streaming event was missed
   if (!connectedAt) {
@@ -118,4 +110,29 @@ listen('frame', (event) => {
     startUptimeTimer();
   }
   updateDetail();
+}
+
+async function pullFrames() {
+  fetching = true;
+  try {
+    do {
+      pending = false;
+      const res = await fetch(frameUrl);
+      if (res.status !== 200) continue;
+      renderer.draw(await res.arrayBuffer());
+      onFrameDrawn();
+    } while (pending);
+  } catch (e) {
+    console.error('frame fetch failed', e);
+  } finally {
+    fetching = false;
+  }
+}
+
+listen('frame-ready', () => {
+  if (fetching) {
+    pending = true;
+  } else {
+    pullFrames();
+  }
 });

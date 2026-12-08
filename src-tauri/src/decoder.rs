@@ -157,30 +157,52 @@ impl DecodedFrame<'_> {
         self.height
     }
 
-    /// Pack the Y, U, V planes into a single contiguous buffer with no padding,
-    /// suitable for `turbojpeg::compress_yuv`.  Layout: Y rows (width each),
-    /// then U rows (width/2 each), then V rows (width/2 each).
-    pub fn pack_yuv420(&self) -> Vec<u8> {
-        let w = self.width;
-        let h = self.height;
-        let uv_w = w / 2;
-        let uv_h = h / 2;
-        let total = w * h + uv_w * uv_h * 2;
-        let mut buf = Vec::with_capacity(total);
+    /// Size in bytes of the packed I420 planes written by [`Self::write_i420`].
+    pub fn i420_len(&self) -> usize {
+        let (uv_w, uv_h) = (self.width / 2, self.height / 2);
+        self.width * self.height + 2 * uv_w * uv_h
+    }
 
-        // Y plane — copy row by row, stripping stride padding
+    /// Append the Y, U, V planes to `out` with stride padding removed.
+    /// Layout: Y rows (width each), then U rows (width/2 each), then V rows.
+    pub fn write_i420(&self, out: &mut Vec<u8>) {
+        let (w, h) = (self.width, self.height);
+        let (uv_w, uv_h) = (w / 2, h / 2);
+        out.reserve(self.i420_len());
         for row in 0..h {
-            buf.extend_from_slice(&self.y[row * self.y_stride..row * self.y_stride + w]);
+            out.extend_from_slice(&self.y[row * self.y_stride..][..w]);
         }
-        // U plane
-        for row in 0..uv_h {
-            buf.extend_from_slice(&self.u[row * self.uv_stride..row * self.uv_stride + uv_w]);
+        for plane in [self.u, self.v] {
+            for row in 0..uv_h {
+                out.extend_from_slice(&plane[row * self.uv_stride..][..uv_w]);
+            }
         }
-        // V plane
-        for row in 0..uv_h {
-            buf.extend_from_slice(&self.v[row * self.uv_stride..row * self.uv_stride + uv_w]);
-        }
+    }
+}
 
-        buf
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_i420_strips_stride_padding() {
+        // 4x2 frame, Y stride 6, UV stride 3 (padding bytes are 0xEE).
+        let y = [1, 2, 3, 4, 0xEE, 0xEE, 5, 6, 7, 8, 0xEE, 0xEE];
+        let u = [10, 11, 0xEE];
+        let v = [20, 21, 0xEE];
+        let frame = DecodedFrame {
+            y: &y,
+            u: &u,
+            v: &v,
+            width: 4,
+            height: 2,
+            y_stride: 6,
+            uv_stride: 3,
+            state: 0,
+        };
+        let mut out = vec![0xAA];
+        frame.write_i420(&mut out);
+        assert_eq!(out, [0xAA, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 20, 21]);
+        assert_eq!(frame.i420_len(), 12);
     }
 }

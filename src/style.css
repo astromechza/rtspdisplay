@@ -32,7 +32,8 @@ body {
 
 #frame {
   /* Scale to fill the entire container while preserving aspect ratio.
-     object-fit: contain letterboxes/pillarboxes with the body's black background. */
+     object-fit: contain letterboxes/pillarboxes with the body's black background,
+     and the browser compositor does the scaling from the canvas's native size. */
   width: 100%;
   height: 100%;
   object-fit: contain;

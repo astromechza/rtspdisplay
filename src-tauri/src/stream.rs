@@ -2,15 +2,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, Result};
-use base64::Engine;
 use futures::StreamExt;
 use crate::decoder::Decoder;
 use retina::client::{InitialTimestampPolicy, PlayOptions, Session, SessionGroup, SessionOptions, SetupOptions, TcpTransportOptions, Transport};
 use retina::codec::{CodecItem, FrameFormat};
 use std::num::NonZeroU32;
-use tauri::{AppHandle, Emitter, Runtime};
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use url::Url;
 
+use crate::frame::{self, LatestFrame};
 use crate::state::StreamStatus;
 
 const WATCHDOG_SECS: u64 = 60;
@@ -253,10 +253,10 @@ async fn run_single_session<R: Runtime>(
     }
 }
 
-/// Decode an H.264 Annex-B frame, encode to JPEG, and emit to the frontend.
+/// Decode an H.264 Annex-B frame and, if it is due for display, hand it to the
+/// frontend via the `frame://` slot.
 /// Returns Ok(true) if a frame was emitted, Ok(false) if the decoder produced
-/// no output for this input (normal for SPS/PPS-only packets).
-/// May replace `*decoder` on GDR recovery or reset it to None on hard errors.
+/// no output for this input (normal for SPS/PPS-only packets) or display was skipped.
 fn process_frame<R: Runtime>(
     handle: &AppHandle<R>,
     decoder: &mut Option<Decoder>,
@@ -282,32 +282,21 @@ fn process_frame<R: Runtime>(
         return Ok(false);
     }
 
-    let width = frame.width();
-    let height = frame.height();
-
     let t1 = Instant::now();
-    let yuv_buf = frame.pack_yuv420();
+    let payload = frame::encode(&frame);
     let pack_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    let bytes = payload.len();
 
-    let t2 = Instant::now();
-    let yuv_image = turbojpeg::YuvImage {
-        pixels: yuv_buf.as_slice(),
-        width,
-        height,
-        align: 1,
-        subsamp: turbojpeg::Subsamp::Sub2x2, // YUV 4:2:0
-    };
-    let jpeg_bytes = turbojpeg::compress_yuv(yuv_image, 60)?;
-    let jpeg_ms = t2.elapsed().as_secs_f64() * 1000.0;
+    handle.state::<LatestFrame>().store(payload);
+    handle.emit(frame::READY_EVENT, ())?;
 
-    let t3 = Instant::now();
-    let b64 = base64::engine::general_purpose::STANDARD.encode(&jpeg_bytes);
-    handle.emit("frame", b64)?;
-    let emit_ms = t3.elapsed().as_secs_f64() * 1000.0;
-
-    tracing::info!(
-        "{}x{} decode={:.1}ms pack={:.1}ms jpeg={:.1}ms({} bytes) emit={:.1}ms total={:.1}ms",
-        width, height, decode_ms, pack_ms, jpeg_ms, jpeg_bytes.len(), emit_ms,
+    tracing::debug!(
+        "{}x{} decode={:.1}ms pack={:.1}ms ({} bytes) total={:.1}ms",
+        frame.width(),
+        frame.height(),
+        decode_ms,
+        pack_ms,
+        bytes,
         t0.elapsed().as_secs_f64() * 1000.0,
     );
 

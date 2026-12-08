@@ -1,9 +1,11 @@
 mod decoder;
+mod frame;
 mod state;
 mod stats;
 mod stream;
 
 use clap::Parser;
+use tauri::Manager;
 
 /// RTSP video display — streams H.264 video from an RTSP camera and displays it
 /// in a native desktop window.
@@ -14,8 +16,7 @@ struct Args {
     url: String,
 
     /// Maximum display framerate. All frames are decoded to maintain the H.264
-    /// reference chain, but only this many per second are encoded to JPEG and
-    /// sent to the frontend.
+    /// reference chain, but only this many per second are sent to the frontend.
     #[arg(long, default_value_t = 15.0, value_parser = parse_fps)]
     fps: f64,
 
@@ -42,6 +43,10 @@ fn main() {
     let args = Args::parse();
 
     tauri::Builder::default()
+        .manage(frame::LatestFrame::default())
+        .register_uri_scheme_protocol(frame::SCHEME, |ctx, _request| {
+            frame::response(ctx.app_handle().state::<frame::LatestFrame>().take())
+        })
         .setup(move |app| {
             let handle = app.handle().clone();
             stats::spawn_stats_emitter(handle.clone());
